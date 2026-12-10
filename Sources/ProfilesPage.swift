@@ -71,6 +71,19 @@ struct ProfilesPage: View {
     }
 
     @ViewBuilder var notices: some View {
+        if let n = m.notice {
+            let c = n.copy(snap)
+            Notice(icon: n.isWarning ? "exclamationmark.triangle.fill" : "gauge.with.dots.needle.33percent",
+                   tint: n.isWarning ? .orange : .accentColor, title: c.title, message: c.message,
+                   onClose: { m.dismissNotice(n) }) {
+                Button(c.button) {
+                    if let to = n.target { m.requestSwitch(to) } else if case .update(let u) = n { m.reopenAfterUpdate(u) }
+                }
+                .primaryAction()
+                .disabled(m.working)
+            }
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
         if snap.profiles.contains(where: \.appByGraft) && !m.hideGraftNotice {
             Notice(icon: "arrow.triangle.2.circlepath", title: "Your profile apps still run through Claude Graft",
                    message: "They copy chats between profiles on their own each time they open. Relaycat can run them instead.",
@@ -284,10 +297,19 @@ struct ProfileRow: View {
         }
     }
 
-    var limits: some View {
-        VStack(spacing: DS.s) {
-            LimitLine(label: "5-hour", window: p.usage?.fiveHour)
-            LimitLine(label: "Week", window: p.usage?.week)
+    @ViewBuilder var limits: some View {
+        if p.onFreePlan && p.usage == nil {
+            Text("Free plan. The Code tab needs a paid plan.")
+                .font(.callout).foregroundStyle(.orange)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(spacing: DS.s) {
+                LimitLine(label: "5-hour", window: p.usage?.fiveHour)
+                LimitLine(label: "Week", window: p.usage?.week)
+            }
+            .opacity(p.loginRejected ? 0.45 : 1)
+            .help(p.loginRejected ? "Anthropic didn't accept \(p.displayName)'s saved login, so these numbers may be out of date. Open it once to check." : "")
         }
     }
 
@@ -299,7 +321,7 @@ struct ProfileRow: View {
             Label("All chats here", systemImage: "checkmark.circle")
         } else {
             Label("\(Fmt.plural(behind, "chat")) missing", systemImage: "arrow.down.circle")
-                .foregroundStyle(.orange)
+                .foregroundStyle(p.onFreePlan ? Color.secondary : Color.orange)
                 .help("\(Fmt.plural(behind, "chat")) here \(behind == 1 ? "is" : "are") missing or older than in another profile. Switching brings them in.")
         }
     }
@@ -316,6 +338,9 @@ struct ProfileRow: View {
             } else {
                 InUseLabel()
             }
+        } else if p.onFreePlan {
+            Button { m.requestSwitch(p.folder) } label: { ActionLabel("Switch") }.secondaryAction()
+                .help("\(p.displayName) is on the Free plan, so the Code tab won't work there.")
         } else {
             Button { m.requestSwitch(p.folder) } label: { ActionLabel("Switch") }.primaryAction()
         }

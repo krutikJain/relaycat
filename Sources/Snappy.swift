@@ -17,7 +17,8 @@ enum Snappy {
 
     static func decompress(_ d: [UInt8]) -> [UInt8]? {
         var p = 0
-        guard let n = varint(d, &p), n < 300_000_000 else { return nil }
+        // Claude's cached records are well under a few MB. A bigger declared size is a damaged or hostile file.
+        guard let n = varint(d, &p), n < 64 << 20 else { return nil }
         var o = [UInt8]()
         o.reserveCapacity(n)
         while p < d.count {

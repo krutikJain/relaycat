@@ -349,21 +349,60 @@ enum DebugSnapshot {
                     m.quickSwitch = nil
                 }
                 save(VStack { ForEach(snap.profiles) { p in HStack { Avatar(p: p, size: 20); Text(p.displayName); Spacer(); Text("\(Int(p.usage?.week?.leftPct ?? 0))%") } } }.padding(), "sidebar-rows", 220)
+                // Notices, built from real profiles. Folder rules are put back afterwards.
+                let open = snap.runningProfiles.first, other = snap.profiles.first { !$0.running && $0.targetDir != nil && !$0.onFreePlan }
+                if let open, let other {
+                    save(PanelNotice(notice: .lowRoom(from: open.folder, to: other.folder, why: "low")).padding(14), "notice-low", 330)
+                    save(PanelNotice(notice: .lowRoom(from: open.folder, to: other.folder, why: "session")).padding(14), "notice-out", 330)
+                    let keep = m.folderRules
+                    if let chat = open.ownChats.values.filter({ $0.cwd != nil && !($0.cwd!.contains("/scratch-workspaces/")) }).max(by: { $0.lastActivity < $1.lastActivity }) {
+                        m.folderRules = [FolderRule(path: chat.cwd!, profile: other.folder)]
+                        save(PanelNotice(notice: .wrongFolder(chat: chat, rule: m.folderRules[0], from: open.folder, to: other.folder)).padding(14), "notice-folder", 330)
+                    }
+                    m.folderRules = keep
+                    if keep.isEmpty { UserDefaults.standard.removeObject(forKey: "folderRules") }
+                    m.updateMixup = UpdateMixup(missing: [other.folder], openedInstead: false, at: Date())
+                    save(MenuBarPanel(), "menu-update", 330)
+                    m.updateMixup = UpdateMixup(missing: [other.folder], openedInstead: true, at: Date())
+                    save(PanelNotice(notice: .update(m.updateMixup!)).padding(14), "notice-update-instead", 330)
+                    m.updateMixup = nil
+                }
+                for k in ["claude", "blue", "teal"] {
+                    var st = MenuBarIcon.state(for: open); st.tint = k
+                    save(HStack(spacing: 20) { Image(nsImage: MenuBarIcon.image(st)); Image(nsImage: MenuBarIcon.image(MenuBarIcon.state(for: open))) }.padding(8), "icon-\(k)", 160)
+                }
                 AppLifecycle.quitCompletely()
             }
             return
         }
+        if let f = env["RELAYCAT_NOTICE"] { m.updateMixup = UpdateMixup(missing: [f], openedInstead: true, at: Date()) }
         var steps: [(String, () -> Void)] = Page.allCases.map { p in (p.rawValue, { m.sidebar = .page(p) }) }
         steps.append(("no-inspector", { m.sidebar = .page(.profiles); m.showInspector = false }))
         steps.append(("inspector", { m.showInspector = true }))
-        if let s = env["RELAYCAT_SHEET"] { steps.append(("switch", { m.requestSwitch(s) })) }
+        if let s = env["RELAYCAT_SHEET"] {
+            steps.append(("switch", { m.requestSwitch(s) }))
+            if env["RELAYCAT_SHEET_RUN"] != nil { for n in ["switch-a", "switch-b", "switch-c"] { steps.append((n, {})) } }
+        }
         if let d = env["RELAYCAT_DELETE"] { steps.append(("delete", { m.request = nil; m.deleting = ProfileRef(folder: d) })) }
         if let r = env["RELAYCAT_RENAME"] { steps.append(("rename", { m.deleting = nil; m.renaming = ProfileRef(folder: r) })) }
         steps.append(("new-profile", { m.renaming = nil; m.creating = true }))
         steps.append(("take-over", { m.creating = false; m.takingOver = true }))
-        steps.append(("settings", { m.takingOver = false; NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) }))
+        var addedSample = false
+        steps.append(("settings", {
+            m.takingOver = false
+            // A sample rule so the folders section has something to show; removed again after the capture.
+            if m.folderRules.isEmpty, let p = m.snap?.profiles.last {
+                m.folderRules = [FolderRule(path: NSHomeDirectory() + "/Projects/client-site", profile: p.folder)]
+                addedSample = true
+            }
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView().environmentObject(m)))
+            w.title = "Settings"; w.center(); w.makeKeyAndOrderFront(nil)
+        }))
         func run(_ i: Int) {
-            if i >= steps.count { AppLifecycle.quitCompletely(); return }
+            if i >= steps.count {
+                if addedSample { m.folderRules = []; UserDefaults.standard.removeObject(forKey: "folderRules") }
+                AppLifecycle.quitCompletely(); return
+            }
             steps[i].1()
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
                 Task { @MainActor in

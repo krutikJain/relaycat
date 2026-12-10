@@ -102,7 +102,7 @@ final class Scanner {
             p.shortcutApp = apps[folder]?.url
             p.appByGraft = apps[folder]?.byGraft ?? false
             let config = readJSON(path.appendingPathComponent("config.json")) as? [String: Any]
-            p.accountUuid = config?["lastKnownAccountUuid"] as? String
+            p.accountUuid = (config?["lastKnownAccountUuid"] as? String).flatMap { Scanner.safeName($0) ? $0 : nil }
 
             p.history = readHistory(path, into: &p)
             let hits = scanBlobs(path, orgs: p.orgUuid.map { [$0] } ?? [])
@@ -113,6 +113,8 @@ final class Scanner {
                 p.plan = o.plan
             }
             p.pids = procs[folder] ?? []
+            p.separate = folder != "Claude" && SeparateSetup.isOn(path.path)
+            p.keptApart = folder == "Claude" ? [] : SeparateSetup.keptApart(path.path)
             p.chats = readChats(path, folder: folder)
             p.targetDir = targetDir(for: p)
             if let t = p.targetDir {
@@ -136,8 +138,8 @@ final class Scanner {
             return (p.ownChats[c.id]?.path == c.path ? 2 : 0) + (p.running ? 1 : 0)
         }
         var newest: [String: ChatRecord] = [:]
-        for p in profiles {
-            for c in p.chats {
+        for p in profiles where !p.separate {
+            for c in p.chats where !p.keptApart.contains(c.id) {
                 guard let cur = newest[c.id] else { newest[c.id] = c; continue }
                 if cur.isBehind(c) || (!c.isBehind(cur) && rank(c) > rank(cur)) {
                     newest[c.id] = c
@@ -145,7 +147,7 @@ final class Scanner {
             }
         }
         var behind: [String: Int] = [:]
-        for p in profiles {
+        for p in profiles where !p.separate {
             behind[p.folder] = newest.values.reduce(0) { n, c in
                 if let mine = p.ownChats[c.id], !mine.canBeReplaced(by: c) { return n }
                 return n + 1
@@ -157,7 +159,7 @@ final class Scanner {
 
         var h = Hasher()
         for p in profiles {
-            h.combine(p.folder); h.combine(p.displayName); h.combine(p.email); h.combine(p.plan)
+            h.combine(p.folder); h.combine(p.displayName); h.combine(p.email); h.combine(p.plan); h.combine(p.separate)
             h.combine(p.pids); h.combine(p.usage); h.combine(p.ownChats.count); h.combine(behind[p.folder])
             h.combine(p.history.count); h.combine(p.shortcutApp)
         }
@@ -191,7 +193,7 @@ final class Scanner {
         let mtime = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
         if let c = chatCache[url.path], c.0 == mtime { return c.1 }
         var rec: ChatRecord?
-        if let d = readJSON(url) as? [String: Any], let sid = d["sessionId"] as? String {
+        if let d = readJSON(url) as? [String: Any], let sid = d["sessionId"] as? String, Scanner.safeName(sid) {
             let ms = (d["lastActivityAt"] as? NSNumber)?.doubleValue ?? (d["createdAt"] as? NSNumber)?.doubleValue ?? 0
             let spawned = (d["spawnedFrom"] as? [String: Any])?["sessionId"] as? String
             let turnMs = ["lastTurnEdgeAt", "latestUserFrameAt"].compactMap { (d[$0] as? NSNumber)?.doubleValue }.max()
@@ -217,6 +219,11 @@ final class Scanner {
         }
     }
 
+    // IDs read from Claude's files become folder and file names, so they may only hold letters, digits, - and _.
+    static func safeName(_ s: String) -> Bool {
+        !s.isEmpty && s.count <= 128 && s.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "-" || $0 == "_" }
+    }
+
     func targetDir(for p: Profile) -> URL? {
         guard let acc = p.accountUuid else { return nil }
         let accDir = p.path.appendingPathComponent("claude-code-sessions").appendingPathComponent(acc)
@@ -232,7 +239,7 @@ final class Scanner {
     func readHistory(_ path: URL, into p: inout Profile) -> [UsageSample] {
         guard let d = readJSON(path.appendingPathComponent("plan-usage-history.json")) as? [String: Any],
               let samples = d["samples"] as? [[String: Any]] else { return [] }
-        if let lastOrg = samples.last?["org"] as? String { p.orgUuid = lastOrg }
+        if let lastOrg = samples.last?["org"] as? String, Scanner.safeName(lastOrg) { p.orgUuid = lastOrg }
         let org = p.orgUuid
         return samples.compactMap { s in
             guard let t = (s["t"] as? NSNumber)?.doubleValue else { return nil }
@@ -310,7 +317,8 @@ final class Scanner {
                 accounts += c.1; orgHits += c.2; continue
             }
             var a: [AccountHit] = [], o: [OrgHit] = []
-            if let raw = try? Data(contentsOf: url) {
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            if size <= 64 << 20, let raw = try? Data(contentsOf: url) {
                 var bytes = [UInt8](raw)
                 if bytes.count > 3, bytes[0] == 0xFF, bytes[1] == 0x11, bytes[2] == 0x02,
                    let d = Snappy.decompress(Array(bytes[3...])) { bytes = d }
@@ -322,7 +330,7 @@ final class Scanner {
         }
         // Newer Claude versions keep the account record inline in the database itself.
         let db = path.appendingPathComponent("IndexedDB/https_claude.ai_0.indexeddb.leveldb")
-        let tables = (try? fm.contentsOfDirectory(at: db, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let tables = (try? fm.contentsOfDirectory(at: db, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey])) ?? []
         var live = Set<String>()
         for url in tables where url.pathExtension == "ldb" || url.pathExtension == "log" {
             let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
@@ -330,7 +338,9 @@ final class Scanner {
             live.insert(key)
             if let c = blobCache[key], c.0 == mtime { accounts += c.1; orgHits += c.2; continue }
             var a: [AccountHit] = [], o: [OrgHit] = []
-            if let raw = try? Data(contentsOf: url) {
+            // Claude keeps these files to a few MB. Anything far bigger isn't worth reading on every scan.
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            if size <= 64 << 20, let raw = try? Data(contentsOf: url) {
                 let emailKey = Array("email_address".utf8), tierKey = Array("rate_limit_tier".utf8)
                 for v in LevelDB.values(in: [UInt8](raw), isLog: url.pathExtension == "log") {
                     if Bytes.find(emailKey, in: v) != nil { a += Scanner.accounts(in: v, mtime: mtime) }

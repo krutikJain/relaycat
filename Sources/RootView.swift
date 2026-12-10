@@ -106,7 +106,10 @@ struct Sidebar: View {
                             Avatar(p: p, size: 20)
                             Text(p.displayName).lineLimit(1)
                             Spacer(minLength: 4)
-                            if let w = p.usage?.week {
+                            if p.onFreePlan && p.usage == nil {
+                                Text("Free").font(.caption.weight(.medium)).foregroundStyle(.orange)
+                                    .help("On the Free plan")
+                            } else if let w = p.usage?.week {
                                 Text("\(Int(w.leftPct))%")
                                     .font(.caption.weight(.medium))
                                     .monospacedDigit()

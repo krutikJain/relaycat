@@ -99,6 +99,8 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            FolderRulesSection()
+
             Section("Switching") {
                 Toggle("Open the profile after switching", isOn: $m.openAfterSwitch)
                 Toggle("Let Mochi wander around now and then", isOn: $mochiWanders)

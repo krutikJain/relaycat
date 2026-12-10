@@ -2,6 +2,14 @@ import Foundation
 
 enum CLI {
     static func handle(_ args: [String]) -> Bool {
+        #if !DEBUG
+        // Release builds only answer questions. Commands that change, write or delete anything are for development.
+        let changing = ["--ax-report", "--make-app", "--create", "--take-over", "--repair-all", "--repair", "--live-fix", "--rename", "--delete", "--sync"]
+        if args.contains(where: changing.contains) {
+            print("That command is only in development builds (./build.sh --debug).")
+            return true
+        }
+        #endif
         if let i = args.firstIndex(of: "--ax-report"), i + 1 < args.count {
             try? "trusted=\(QuitHelper.hasAccess) pid=\(getpid()) path=\(Bundle.main.bundlePath)".write(toFile: args[i + 1], atomically: true, encoding: .utf8)
             return true

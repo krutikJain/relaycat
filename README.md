@@ -50,10 +50,12 @@ Relaycat does that in one click. It closes the Claude that's open, copies the ne
 | Feature | What it means |
 | --- | --- |
 | **Switch in one click** | Closes the open Claude (and answers its "Quit anyway?"), brings the newest chats across, opens the other profile. |
-| **Limits at a glance** | Session and weekly limits for every account, with reset times. The menu bar shows the one you're using. |
+| **Limits at a glance** | Session and weekly limits for every account, with reset times. The menu bar shows the one you're using, with a dot in its colour. |
+| **Continue where there's room** | When the account you're on runs low, the menu bar offers the one with the most left, and your chats come along. |
+| **The right account per folder** | Tie project folders to accounts in Settings. If a chat in a work folder is open on your personal account, Relaycat offers to switch. |
 | **Chats come with you** | Each switch copies the newest copy of every chat, plus its notes and working folder, so nothing breaks later. |
 | **Profiles made easy** | Create, rename, recolor and delete profiles. Each gets its own app in Applications with a matching icon. |
-| **Safe by default** | A backup before every switch, one-click restore, and anything deleted goes to the Trash. |
+| **Safe by default** | A backup before every switch, one-click restore, and anything deleted goes to the Trash. If a Claude update reopens the wrong profile, Relaycat offers to put it back. |
 
 <table>
 <tr>
@@ -177,7 +179,7 @@ Install Relaycat, open it, and press <strong>New profile</strong>. A second Clau
 <details>
 <summary><strong>Can I run two Claude accounts at the same time?</strong></summary>
 <br />
-Yes. Each profile is a separate Claude for Mac instance with its own sign-in, so you can open more than one from its app in Applications. Use <strong>Switch</strong> when you want to move your chats to the other account and close the one you're leaving.
+Yes. Each profile is a separate Claude for Mac instance with its own sign-in, so you can open more than one from its app in Applications, or right-click a profile in Relaycat and choose <strong>Open next to the others</strong>. Use <strong>Switch</strong> when you want to move your chats to the other account and close the one you're leaving. With more than one open, the menu bar follows the Claude you used last.
 </details>
 
 <details>
@@ -189,7 +191,7 @@ Relaycat lists every account with its 5-hour session limit, its weekly limit and
 <details>
 <summary><strong>Does Relaycat work with Claude Code?</strong></summary>
 <br />
-It works with the Code tab inside Claude for Mac: those chats are copied across when you switch, along with their notes and working folders. It doesn't change which account the <code>claude</code> command in your terminal uses. For that, use a separate <code>CLAUDE_CONFIG_DIR</code> per account.
+It works with the Code tab inside Claude for Mac: those chats are copied across when you switch, along with their notes and working folders. By default every profile shares <code>~/.claude</code>, so your settings, skills and plugins are the same everywhere. To keep one account apart, for example a work account that mustn't see personal plugins or hooks, edit the profile and choose <strong>Keep it separate</strong>: it gets its own Claude Code folder with its own settings, plugins and hooks, starting with a copy of your skills, agents and commands, and its chats don't move in or out. Relaycat doesn't change which account the <code>claude</code> command in your terminal uses. For that, use a separate <code>CLAUDE_CONFIG_DIR</code> per account.
 </details>
 
 <details>

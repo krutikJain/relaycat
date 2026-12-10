@@ -181,6 +181,10 @@ struct InspectorView: View {
             Text("Details").sectionTitle()
             row("Folder", p.folder)
             if let app = p.shortcutApp { row("App", app.deletingPathExtension().lastPathComponent) }
+            if !p.isMain {
+                row("Claude Code", p.separate ? "Its own setup" : "Shared")
+                    .help(p.separate ? "Settings, plugins, skills and chats live in \(SeparateSetup.folderName) inside \(p.folder)." : "Uses the same ~/.claude as your other profiles.")
+            }
             row("Backups", "\(m.backups[p.folder]?.count ?? 0)")
             if let a = p.accountUuid { row("Account ID", String(a.prefix(8)) + "…").help(a) }
         }

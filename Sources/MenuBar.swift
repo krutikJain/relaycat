@@ -23,9 +23,25 @@ struct MenuBarPanel: View {
                             .buttonStyle(PressStyle())
                             .disabled(p.targetDir == nil || m.working)
                             .onHover { hovered = $0 ? p.folder : (hovered == p.folder ? nil : hovered) }
-                        if let q = m.quickSwitch, q.target == p.folder, q.phase == .confirm {
-                            QuickSwitchCard(p: p, snap: snap, moreOptions: { go(p) })
-                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        if let q = m.quickSwitch, q.target == p.folder {
+                            Group {
+                                if q.phase == .confirm {
+                                    // A hidden copy of the progress keeps the card at least as tall as what follows it.
+                                    ZStack(alignment: .top) {
+                                        progress(AppModel.QuickSwitch(target: q.target, from: q.from, phase: .running, step: .copy, text: " "))
+                                            .hidden().allowsHitTesting(false)
+                                        QuickSwitchCard(p: p, snap: snap, moreOptions: { go(p) })
+                                    }
+                                } else {
+                                    // The progress takes the confirm card's place. The card stays underneath, invisible,
+                                    // so the panel keeps the same height from confirm to done.
+                                    ZStack(alignment: .top) {
+                                        QuickSwitchCard(p: p, snap: snap, moreOptions: {}).disabled(true).hidden().allowsHitTesting(false)
+                                        progress(q)
+                                    }
+                                }
+                            }
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                     }
                 }
@@ -43,17 +59,27 @@ struct MenuBarPanel: View {
         }
         .frame(width: 330)
         .animation(.smooth(duration: 0.25), value: m.quickSwitch)
+        .animation(.smooth(duration: 0.25), value: m.notice)
     }
 
     // MARK: Header
 
     @ViewBuilder var header: some View {
         if let q = m.quickSwitch, q.phase != .confirm {
-            progress(q)
-            Divider().padding(.horizontal, 14)
-        } else if let open = m.snap?.runningProfiles.first {
-            summary(open)
-            Divider().padding(.horizontal, 14)
+            // While switching, the header stays on the Claude you're leaving instead of vanishing when it closes.
+            if let f = q.from, let p = m.snap?.profile(f) {
+                summary(p).opacity(0.55)
+                Divider().padding(.horizontal, 14)
+            }
+        } else {
+            if let open = m.openProfile { summary(open) }
+            if let n = m.notice, !(m.quickSwitch?.phase == .confirm && m.quickSwitch?.target == n.target) {
+                PanelNotice(notice: n)
+                    .padding(.horizontal, 14).padding(.bottom, 12)
+                    .padding(.top, m.openProfile == nil ? 14 : 0)
+                    .transition(.opacity)
+            }
+            if m.openProfile != nil || m.notice != nil { Divider().padding(.horizontal, 14) }
         }
     }
 
@@ -63,7 +89,7 @@ struct MenuBarPanel: View {
         let done = q.phase == .done ? steps : (q.step?.rawValue ?? 0)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                SwitchMochi(phase: q.phase == .running ? .running : q.phase == .done ? .done : .failed, size: 40)
+                SwitchMochi(phase: q.phase == .running ? .running : q.phase == .done ? .done : .failed, size: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(q.phase == .running ? "Switching to \(name)" : q.phase == .done ? "All set" : "The switch didn't finish")
                         .font(.headline)
@@ -73,16 +99,19 @@ struct MenuBarPanel: View {
                 }
                 Spacer(minLength: 0)
             }
-            if q.phase != .failed {
-                HStack(spacing: 4) {
-                    ForEach(0..<steps, id: \.self) { i in
-                        Capsule()
-                            .fill(i < done || (i == done && q.phase == .running) ? Color.accentColor : Color.primary.opacity(0.12))
-                            .opacity(i == done && q.phase == .running ? 0.55 : 1)
-                            .frame(height: 4)
+            // The same four steps as the switch window, so you can see where it is.
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(SwitchStep.allCases, id: \.self) { s in
+                    HStack(spacing: 8) {
+                        stepIcon(s.rawValue, done: done, phase: q.phase)
+                        Text(stepTitle(s, q)).font(.callout)
+                            .foregroundStyle(s.rawValue <= done || q.phase == .done ? Color.primary : Color.secondary)
+                            .lineLimit(1)
                     }
                 }
-            } else {
+            }
+            .padding(.leading, 4)
+            if q.phase == .failed {
                 HStack(spacing: 10) {
                     Button("Try again") { m.quickSwitch?.phase = .confirm }.controlSize(.small)
                     Button("Open Relaycat") { m.quickSwitch = nil; show() }.buttonStyle(.link).font(.callout)
@@ -91,8 +120,34 @@ struct MenuBarPanel: View {
                 }
             }
         }
-        .padding(14)
-        .transition(.opacity)
+        .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 10)
+    }
+
+    func stepTitle(_ s: SwitchStep, _ q: AppModel.QuickSwitch) -> String {
+        let to = m.snap?.profile(q.target)?.displayName ?? q.target
+        let from = q.from.flatMap { m.snap?.profile($0)?.displayName }
+        switch s {
+        case .close: return from.map { "Close \($0)" } ?? "Close Claude"
+        case .backup: return "Back up \(to)'s chats"
+        case .copy: return m.quickPlan?.separate == true ? "Keep \(to)'s own chats" : "Bring chats along"
+        case .open: return "Open \(to)"
+        }
+    }
+
+    @ViewBuilder func stepIcon(_ i: Int, done: Int, phase: AppModel.QuickSwitch.Phase) -> some View {
+        Group {
+            if phase == .done || i < done {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            } else if i == done && phase == .running {
+                ProgressView().controlSize(.mini)
+            } else if i == done && phase == .failed {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+            } else {
+                Image(systemName: "circle").foregroundStyle(.tertiary)
+            }
+        }
+        .font(.system(size: 12))
+        .frame(width: 14, height: 14)
     }
 
     func summary(_ p: Profile) -> some View {
@@ -212,7 +267,7 @@ struct QuickSwitchCard: View {
             } else if let plan {
                 VStack(alignment: .leading, spacing: 4) {
                     line("power", plan.toQuit.isEmpty ? "No Claude is open right now." : "Closes \(Fmt.list(plan.toQuit.map(\.displayName))).")
-                    line("arrow.down.doc", plan.copies.isEmpty ? "Chats are already up to date." : "Brings \(Fmt.plural(plan.copies.count, "newer chat")) along, after a backup.")
+                    line("arrow.down.doc", plan.separate ? "\(p.displayName) keeps its own Claude Code setup and chats." : plan.copies.isEmpty ? "Chats are already up to date." : "Brings \(Fmt.plural(plan.copies.count, "newer chat")) along, after a backup.")
                     if let warning = limitWarning {
                         line("gauge.with.dots.needle.0percent", warning, tint: .orange)
                     }
@@ -265,8 +320,14 @@ struct QuickSwitchCard: View {
 struct MenuBarLabel: View {
     @EnvironmentObject var m: AppModel
     @Environment(\.openWindow) private var openWindow
+    // With more than one account, a dot in the account's colour says which one the numbers belong to.
+    var st: IndicatorState {
+        var st = MenuBarIcon.state(for: m.openProfile)
+        if (m.snap?.profiles.count ?? 0) > 1, let p = m.openProfile { st.tint = p.colorKey ?? "claude" }
+        return st
+    }
+
     var body: some View {
-        let st = MenuBarIcon.state(for: m.snap?.runningProfiles.first)
         Image(nsImage: MenuBarIcon.image(st))
             .accessibilityLabel(st.spoken)
             .onAppear { AppLifecycle.openMainWindow = { openWindow(id: "main") } }
@@ -282,10 +343,12 @@ struct IndicatorState: Hashable {
     }
     var kind: Kind
     var spoken: String
+    var tint: String?
 }
 
 enum MenuBarIcon {
-    private static var cache: [IndicatorState.Kind: NSImage] = [:]
+    private struct Key: Hashable { var kind: IndicatorState.Kind; var tint: String? }
+    private static var cache: [Key: NSImage] = [:]
 
     static func state(for p: Profile?, now: Date = Date()) -> IndicatorState {
         guard let p else { return IndicatorState(kind: .idle, spoken: "No Claude open") }
@@ -321,16 +384,19 @@ enum MenuBarIcon {
     }
 
     static func image(_ st: IndicatorState) -> NSImage {
-        if let c = cache[st.kind] { return c }
+        let key = Key(kind: st.kind, tint: st.tint)
+        if let c = cache[key] { return c }
         if cache.count > 200 { cache.removeAll() }
-        let img = render(st.kind)
-        cache[st.kind] = img
+        let img = render(st.kind, tint: st.tint)
+        cache[key] = img
         return img
     }
 
-    static func render(_ kind: IndicatorState.Kind) -> NSImage {
+    static func render(_ kind: IndicatorState.Kind, tint: String? = nil) -> NSImage {
         let heights: [CGFloat] = [4, 7, 10, 13]
-        let barW: CGFloat = 3, step: CGFloat = 4.3, barsW: CGFloat = 16
+        let barW: CGFloat = 3, step: CGFloat = 4.3
+        let dotW: CGFloat = tint == nil ? 0 : 10
+        let barsW: CGFloat = 16 + dotW
         var text = "", red = false, template = true
         var textAlpha: CGFloat = 1
         switch kind {
@@ -341,15 +407,21 @@ enum MenuBarIcon {
         case .recharging(_, let t): text = t; textAlpha = 0.7
         case .weekOut(_, let t): text = t; red = true; template = false
         }
-        let ink: NSColor = red ? .systemRed : .black
+        // A coloured dot can't be a template image, so the rest is drawn in the menu bar's own text colour.
+        if tint != nil { template = false }
+        let ink: NSColor = red ? .systemRed : (tint != nil ? .labelColor : .black)
         let font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
         let attr = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink.withAlphaComponent(textAlpha)])
         let tw = text.isEmpty ? 0 : ceil(attr.size().width) + 4
         let size = NSSize(width: barsW + tw, height: 18)
         let img = NSImage(size: size, flipped: false) { _ in
             let base: CGFloat = 2
+            if let tint {
+                NSColor(profileColor(tint)).setFill()
+                NSBezierPath(ovalIn: NSRect(x: 0.5, y: 5.5, width: 7, height: 7)).fill()
+            }
             for i in 0..<4 {
-                let r = NSRect(x: CGFloat(i) * step, y: base, width: barW, height: heights[i])
+                let r = NSRect(x: dotW + CGFloat(i) * step, y: base, width: barW, height: heights[i])
                 switch kind {
                 case .idle:
                     ink.withAlphaComponent(0.3).setFill()

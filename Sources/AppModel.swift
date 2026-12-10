@@ -63,6 +63,15 @@ final class AppModel: ObservableObject {
     @Published var working = false
     @Published var toast: String?
     @Published var hasAccess = QuitHelper.hasAccess
+    // The Claude you used last, so the menu bar follows it when more than one is open.
+    @Published var frontFolder: String?
+    @Published var folderRules: [FolderRule] = FolderRule.load() { didSet { FolderRule.save(folderRules) } }
+    @Published var updateMixup: UpdateMixup?
+    @Published var dismissedNotices: Set<String> = []
+    @AppStorage("notifyNudges") var notifyEnabled = true
+    var notified: Set<String> = []
+    var seenVersion: String?
+    var seenRunning: Set<String> = []
 
     @AppStorage("showInspector") var showInspector = true
     @AppStorage("openAfterSwitch") var openAfterSwitch = true
@@ -91,6 +100,7 @@ final class AppModel: ObservableObject {
     var quitPolicy: QuitPolicy { QuitPolicy(rawValue: quitPolicyRaw) ?? .quitAnyway }
 
     init() {
+        Notifier.start()
         refresh()
         DebugSnapshot.startIfRequested(self)
         timer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
@@ -110,6 +120,14 @@ final class AppModel: ObservableObject {
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.recheckAccess() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            let pid = app.processIdentifier
+            Task { @MainActor in
+                guard let self, let p = self.snap?.runningProfiles.first(where: { $0.pids.contains(pid) }) else { return }
+                if self.frontFolder != p.folder { self.frontFolder = p.folder }
+            }
         }
         usageTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshLimits(force: false) }
@@ -163,6 +181,12 @@ final class AppModel: ObservableObject {
 
     var isDemo: Bool { Demo.mode != nil }
 
+    // The profile the menu bar describes: the Claude you used last, or the only one open.
+    var openProfile: Profile? {
+        guard let open = snap?.runningProfiles, !open.isEmpty else { return nil }
+        return open.first { $0.folder == frontFolder } ?? open.first
+    }
+
     func demoBlocked() -> Bool {
         guard isDemo else { return false }
         show("Demo mode: nothing on this Mac was changed.")
@@ -188,6 +212,8 @@ final class AppModel: ObservableObject {
             let found = b
             await MainActor.run {
                 if self.snap?.signature != s.signature { withAnimation(.smooth) { self.snap = s } }
+                self.watchForUpdate(s)
+                self.postNoticeIfNew()
                 if self.backups.mapValues({ $0.map(\.id) }) != found.mapValues({ $0.map(\.id) }) { self.backups = found }
                 if self.selected == nil || s.profile(self.selected!) == nil {
                     self.selected = s.runningProfiles.first?.folder ?? s.profiles.first?.folder
@@ -249,6 +275,7 @@ final class AppModel: ObservableObject {
     struct QuickSwitch: Equatable {
         enum Phase: Equatable { case confirm, running, done, failed }
         var target: String
+        var from: String?          // the Claude that was open when the switch was offered
         var phase: Phase = .confirm
         var step: SwitchStep?
         var text = ""
@@ -268,7 +295,7 @@ final class AppModel: ObservableObject {
             do { quickPlan = try SyncEngine.plan(snap, target: folder, mode: .newestEverywhere) }
             catch { quickPlanError = error.localizedDescription }
         }
-        quickSwitch = QuickSwitch(target: folder)
+        quickSwitch = QuickSwitch(target: folder, from: openProfile?.folder)
     }
 
     func startQuickSwitch() {
@@ -311,7 +338,7 @@ final class AppModel: ObservableObject {
                       onFinish: { result in
                           switch result {
                           case .success(let r):
-                              let chats = r.plan.copies.isEmpty ? "Chats were already up to date." : "Brought \(Fmt.plural(r.plan.copies.count, "chat")) along."
+                              let chats = r.plan.separate ? "Its chats stay its own." : r.plan.copies.isEmpty ? "Chats were already up to date." : "Brought \(Fmt.plural(r.plan.copies.count, "chat")) along."
                               finish(.ok("Switched. \(r.opened ? "\(r.plan.targetName) is open. " : "")\(chats)"))
                           case .failure(let e):
                               finish(.failed(e.localizedDescription))

@@ -29,9 +29,10 @@ struct SwitchSheet: View {
             if let e = planError {
                 Text(e).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             } else {
-                if phase == .review { sourcePicker }
+                // Every section stays in every phase, so the sheet keeps one size from review to done.
+                sourcePicker
                 steps
-                if phase == .review, let plan { warnings(plan) }
+                if let plan { warnings(plan) }
                 if phase == .failed, let failure {
                     Text(failure).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
                         .transition(.opacity)
@@ -47,6 +48,12 @@ struct SwitchSheet: View {
             mode = request.mode
             openAfter = m.openAfterSwitch
             rebuild()
+            #if DEBUG
+            // Screenshot hook: run the demo switch so each phase can be captured.
+            if m.isDemo, ProcessInfo.processInfo.environment["RELAYCAT_SHEET_RUN"] != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { start() }
+            }
+            #endif
         }
         .onChange(of: mode) { _, _ in rebuild() }
         .interactiveDismissDisabled(phase == .running)
@@ -116,7 +123,7 @@ struct SwitchSheet: View {
                 stepRow(.backup, title: "Back up \(name)'s chats", detail: liveText[.backup] ?? "So you can undo this from Backups.")
                 VStack(alignment: .leading, spacing: 6) {
                     stepRow(.copy, title: copyTitle(plan), detail: liveText[.copy] ?? copyDetail(plan))
-                    if !plan.copies.isEmpty && phase == .review {
+                    if !plan.copies.isEmpty {
                         DisclosureGroup(isExpanded: $showChats) {
                             VStack(alignment: .leading, spacing: 5) {
                                 ForEach(plan.copies.prefix(40)) { c in
@@ -137,6 +144,7 @@ struct SwitchSheet: View {
                             Text(showChats ? "Hide the list" : "Show which chats").font(.callout)
                         }
                         .padding(.leading, 34)
+                        .disabled(phase == .running)
                     }
                 }
                 HStack(alignment: .top, spacing: 12) {
@@ -148,10 +156,11 @@ struct SwitchSheet: View {
                         } else {
                             Text(openAfter ? "Open \(name)" : "Leave \(name) closed")
                         }
-                        if let t = liveText[.open] { Text(t).font(.callout).foregroundStyle(.secondary) }
+                        Text(liveText[.open] ?? " ").font(.callout).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .card()
         }
     }
@@ -161,11 +170,11 @@ struct SwitchSheet: View {
             icon(s)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                if let detail, !detail.isEmpty {
-                    Text(detail).font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .contentTransition(.opacity)
-                }
+                Text(detail ?? " ").font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(2...4)
+                    .frame(minHeight: 32, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
             }
         }
     }
@@ -226,6 +235,7 @@ struct SwitchSheet: View {
     }
 
     func copyTitle(_ p: SyncPlan) -> String {
+        if p.separate { return "\(p.targetName) keeps its own chats, so none are copied" }
         if p.copies.isEmpty { return p.relinks > 0 ? "Fix \(Fmt.plural(p.relinks, "chat")) that depend on other profiles" : "Chats are already up to date" }
         var parts: [String] = []
         if p.added > 0 { parts.append("\(p.added) new") }
@@ -282,6 +292,7 @@ struct SwitchSheet: View {
                     .disabled(plan == nil)
             case .running:
                 Text("Keep this open until it finishes.").font(.callout).foregroundStyle(.secondary)
+                Button("Done") {}.primaryAction().hidden()
             case .done, .failed:
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).primaryAction()
             }

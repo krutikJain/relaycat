@@ -31,6 +31,8 @@ struct SyncPlan {
     var newest: ChatRecord?
     var totalAfter = 0
     var relinks = 0
+    // The target keeps Claude Code apart, so no chats move in or out.
+    var separate = false
 
     var added: Int { copies.filter { $0.kind == .added }.count }
     var updated: Int { copies.filter { $0.kind == .updated }.count }
@@ -74,16 +76,19 @@ enum SyncEngine {
         guard let tDir = t.targetDir else { throw SyncError.noTarget(t.displayName) }
         var plan = SyncPlan(target: target, targetName: t.displayName, targetDir: tDir, mode: mode)
 
-        let sources: [Profile]
+        var sources: [Profile]
         switch mode {
         case .newestEverywhere: sources = snap.profiles
         case .profile(let f): sources = snap.profiles.filter { $0.folder == f || $0.folder == target }
         }
+        // A separate profile's chats point at transcripts in its own Claude Code folder, so they can't be shared.
+        sources = sources.filter { !$0.separate }
+        if t.separate { plan.separate = true; sources = [] }
         var best: [String: ChatRecord] = [:]
         for p in sources {
             var pool = p.chats
             if case .profile = mode, p.folder == target { pool = Array(t.ownChats.values) }
-            for c in pool where best[c.id].map({ $0.isBehind(c) }) ?? true { best[c.id] = c }
+            for c in pool where !p.keptApart.contains(c.id) && (best[c.id].map({ $0.isBehind(c) }) ?? true) { best[c.id] = c }
         }
         plan.newest = best.values.max { $0.lastActivity < $1.lastActivity }
 
@@ -178,7 +183,7 @@ enum SyncEngine {
             guard let text = try? String(contentsOf: c.src, encoding: .utf8) else { throw SyncError.io("Couldn't read \(c.title).") }
             try Relocator.install(recordText: text, to: c.dest, base: scanner.base, target: t, projectsDir: scanner.projectsDir)
         }
-        if let fresh = scanner.scan().profile(target) {
+        if !plan.separate, let fresh = scanner.scan().profile(target) {
             _ = try Relocator.repair(fresh, base: scanner.base, projectsDir: scanner.projectsDir)
         }
 
@@ -240,7 +245,7 @@ enum SyncEngine {
             app.activate(options: [.activateAllWindows])
             return false
         }
-        var args = ["-na", Scanner.claudeApp.path]
+        var args = ["-na", Scanner.claudeApp.path] + SeparateSetup.openArgs(dir, folder: folder)
         if folder != "Claude" { args += ["--args", "--user-data-dir=\(dir)"] }
         Scanner.shell("/usr/bin/open", args)
         return true

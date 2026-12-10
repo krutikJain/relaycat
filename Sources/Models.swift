@@ -82,6 +82,8 @@ struct Profile: Identifiable, Hashable {
     var chats: [ChatRecord] = []
     var targetDir: URL?
     var ownChats: [String: ChatRecord] = [:]
+    var separate = false
+    var keptApart: Set<String> = []    // chats made while this profile was separate; never shared
 
     var running: Bool { !pids.isEmpty }
     var signedIn: Bool { accountUuid != nil || email != nil }

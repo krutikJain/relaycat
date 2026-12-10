@@ -179,7 +179,7 @@ enum ProfileAdmin {
     }
 
     static func create(name raw: String, color: String?, makeApp: Bool, copyServers: Bool, open: Bool,
-                       scanner: Scanner, step: (String) -> Void) throws -> String {
+                       separate: Bool = false, scanner: Scanner, step: (String) -> Void) throws -> String {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let folder = nextFolder(scanner: scanner)
         let dir = scanner.base.appendingPathComponent(folder)
@@ -192,6 +192,10 @@ enum ProfileAdmin {
                 try? fm.copyItem(at: src, to: dir.appendingPathComponent("claude_desktop_config.json"))
             }
         }
+        if separate {
+            step("Giving \(name) its own Claude Code setup")
+            try SeparateSetup.turnOn(profileDir: dir, copySetup: true, shared: scanner.home.appendingPathComponent(".claude"))
+        }
         scanner.registry.update(folder) { m in m.name = name; m.color = color }
         if makeApp {
             step("Adding \(name) to Applications")
@@ -200,7 +204,7 @@ enum ProfileAdmin {
         }
         if open && !scanner.isCopy {
             step("Opening \(name) so you can sign in")
-            var args = ["-n", "-a", Scanner.claudeApp.path, "--args", "--user-data-dir=\(dir.path)"]
+            var args = ["-n", "-a", Scanner.claudeApp.path] + SeparateSetup.openArgs(dir.path, folder: folder) + ["--args", "--user-data-dir=\(dir.path)"]
             if folder == "Claude" { args = ["-n", "-a", Scanner.claudeApp.path] }
             Scanner.shell("/usr/bin/open", args)
         }

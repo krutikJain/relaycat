@@ -47,6 +47,41 @@ struct IconPreview: View {
     }
 }
 
+// MARK: Claude Code: shared or separate
+
+struct CodeSetupChoice: View {
+    @Binding var separate: Bool
+    var name: String
+    var running = false
+    var wasSeparate = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Claude Code").font(.callout.weight(.medium))
+            Picker("Claude Code", selection: $separate) {
+                option("Share with my other profiles", "Same settings, skills and plugins. Chats come along when you switch.").tag(false)
+                option("Keep it separate", "Its own settings, plugins, hooks and chat history. It starts with a copy of your skills, agents and commands. Chats don't move in or out.").tag(true)
+            }
+            .pickerStyle(.radioGroup)
+            .labelsHidden()
+            if separate != wasSeparate && running {
+                Text("This takes effect the next time \(name) opens.").font(.callout).foregroundStyle(.secondary)
+            } else if wasSeparate && !separate {
+                Text("Its settings stay in its folder, ready if you switch back. Chats it made while separate stay with \(name) only.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    func option(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+            Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.bottom, 4)
+    }
+}
+
 // MARK: Edit (name, colour, app)
 
 struct RenameSheet: View {
@@ -56,6 +91,7 @@ struct RenameSheet: View {
     @State private var name = ""
     @State private var color = "claude"
     @State private var makeApp = true
+    @State private var separate = false
     @State private var step: String?
     @State private var error: String?
     @FocusState private var focused: Bool
@@ -70,7 +106,7 @@ struct RenameSheet: View {
     var unchanged: Bool {
         guard let p else { return true }
         return name.trimmingCharacters(in: .whitespaces) == p.displayName && color == (p.colorKey ?? "claude")
-            && !(makeApp && p.shortcutApp == nil) && !p.appByGraft
+            && !(makeApp && p.shortcutApp == nil) && !p.appByGraft && separate == p.separate
     }
 
     var body: some View {
@@ -102,7 +138,10 @@ struct RenameSheet: View {
                     Text("Its app in Applications still runs through Claude Graft. Saving rebuilds it as a Relaycat app.")
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                Text("Chats, sign-in and the \(p.folder) folder don't change.")
+                if !p.isMain {
+                    CodeSetupChoice(separate: $separate, name: p.displayName, running: p.running, wasSeparate: p.separate)
+                }
+                Text("Sign-in and the \(p.folder) folder don't change.")
                     .font(.callout).foregroundStyle(.secondary)
                 if let error { Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
                 HStack {
@@ -122,6 +161,7 @@ struct RenameSheet: View {
             name = p?.displayName ?? ""
             color = p?.colorKey ?? "claude"
             makeApp = p?.isMain == true ? false : true
+            separate = p?.separate ?? false
             focused = true
         }
     }
@@ -129,11 +169,15 @@ struct RenameSheet: View {
     func start(_ p: Profile) {
         if m.demoBlocked() { dismiss(); return }
         let scanner = m.scanner, newName = name.trimmingCharacters(in: .whitespacesAndNewlines), old = p.displayName
-        let c = color, app = makeApp
+        let c = color, app = makeApp, sep = separate
         step = "Saving…"
         m.working = true
         Task.detached {
             do {
+                if sep != p.separate {
+                    if sep { try SeparateSetup.turnOn(profileDir: p.path, copySetup: true, shared: scanner.home.appendingPathComponent(".claude")) }
+                    else { try SeparateSetup.turnOff(profileDir: p.path, keepApart: SeparateSetup.chatsMadeApart(p, sharedProjects: scanner.projectsDir)) }
+                }
                 try ProfileAdmin.edit(p, name: newName, color: c, makeApp: app, scanner: scanner) { s in Task { @MainActor in step = s } }
                 await MainActor.run {
                     m.working = false
@@ -162,6 +206,7 @@ struct NewProfileSheet: View {
     @State private var makeApp = true
     @State private var copyServers = true
     @State private var openNow = true
+    @State private var separate = false
     @State private var step: String?
     @State private var error: String?
     @FocusState private var focused: Bool
@@ -200,6 +245,11 @@ struct NewProfileSheet: View {
                 Toggle("Open it now to sign in", isOn: $openNow)
             }
             .toggleStyle(.checkbox)
+            CodeSetupChoice(separate: $separate, name: name.isEmpty ? "it" : name)
+            if openNow, let others = m.snap?.runningProfiles, !others.isEmpty {
+                Text("Signing in with an email link? Close \(Fmt.list(others.map(\.displayName))) first, or the link may open there instead.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if let error { Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 if let step { ProgressView().controlSize(.small); Text(step).foregroundStyle(.secondary) }
@@ -220,12 +270,12 @@ struct NewProfileSheet: View {
         if m.demoBlocked() { dismiss(); return }
         let scanner = m.scanner
         let finalName = name.trimmingCharacters(in: .whitespaces).isEmpty ? "Claude \(folder.split(separator: "-").last ?? "")" : name
-        let c = color, app = makeApp, servers = copyServers, open = openNow
+        let c = color, app = makeApp, servers = copyServers, open = openNow, sep = separate
         step = "Creating…"
         m.working = true
         Task.detached {
             do {
-                let f = try ProfileAdmin.create(name: finalName, color: c, makeApp: app, copyServers: servers, open: open, scanner: scanner) { s in
+                let f = try ProfileAdmin.create(name: finalName, color: c, makeApp: app, copyServers: servers, open: open, separate: sep, scanner: scanner) { s in
                     Task { @MainActor in step = s }
                 }
                 await MainActor.run {

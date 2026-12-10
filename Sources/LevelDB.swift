@@ -32,7 +32,11 @@ enum LevelDB {
         guard Snappy.varint(footer, &p) != nil, Snappy.varint(footer, &p) != nil,
               let indexOff = Snappy.varint(footer, &p), let indexSize = Snappy.varint(footer, &p),
               let index = block(d, indexOff, indexSize) else { return }
+        var blocks = 0
         entries(index) { _, handle in
+            // A damaged index could point at the same block over and over; a real table has far fewer.
+            blocks += 1
+            guard blocks <= 20_000 else { return }
             var q = 0
             guard let off = Snappy.varint(handle, &q), let size = Snappy.varint(handle, &q),
                   let b = block(d, off, size) else { return }
