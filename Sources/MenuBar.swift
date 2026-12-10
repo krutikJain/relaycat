@@ -105,8 +105,13 @@ struct MenuBarPanel: View {
                 }
                 Spacer()
             }
-            limitRow("Session", p.usage?.fiveHour)
-            limitRow("This week", p.usage?.week)
+            if p.onFreePlan && p.usage == nil {
+                Label("This account is on the Free plan, so the Code tab won't work here.", systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            } else {
+                limitRow("Session", p.usage?.fiveHour)
+                limitRow("This week", p.usage?.week)
+            }
         }
         .padding(14)
     }
@@ -145,13 +150,19 @@ struct MenuBarPanel: View {
                         Text("Most left").font(.caption2.weight(.semibold)).foregroundStyle(Color.accentColor)
                     }
                 }
-                Text(p.email ?? "Not signed in").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(p.signInLine).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 6)
-            let st = MenuBarIcon.state(for: p.usage == nil ? nil : p)
-            Image(nsImage: MenuBarIcon.image(st))
-                .foregroundStyle(.primary)
-                .help(st.spoken)
+            if p.onFreePlan {
+                Text("Free plan").font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                    .help("\(p.displayName) is on the Free plan, so the Code tab won't work there.")
+            } else {
+                let st = MenuBarIcon.state(for: p.usage == nil ? nil : p)
+                Image(nsImage: MenuBarIcon.image(st))
+                    .foregroundStyle(.primary)
+                    .opacity(p.loginRejected ? 0.45 : 1)
+                    .help(p.loginRejected ? "Anthropic didn't accept \(p.displayName)'s saved login, so these numbers may be out of date. Open it once to check." : st.spoken)
+            }
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .background(expanded || hovered == p.folder ? Color.primary.opacity(expanded ? 0.09 : 0.07) : .clear,
@@ -232,6 +243,7 @@ struct QuickSwitchCard: View {
 
     // Switching to an account that's out of room is allowed, but worth saying.
     var limitWarning: String? {
+        if p.onFreePlan { return "\(p.displayName) is on the Free plan, so the Code tab won't work there." }
         if let w = p.usage?.week, w.leftPct < 1 {
             return "\(p.displayName)'s week is used up" + (w.resetsAt.map { ", back \(Fmt.when($0))." } ?? ".")
         }

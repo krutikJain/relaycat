@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import Darwin
 
 struct PlannedCopy: Identifiable, Hashable {
@@ -227,10 +228,22 @@ enum SyncEngine {
 
     // MARK: Pieces
 
-    static func open(_ p: Profile) {
+    // Opens a profile, or brings it forward if it's already open. Starting a second Claude on the same
+    // profile folder lets both write to one data folder, which can corrupt the profile.
+    @discardableResult
+    static func open(_ p: Profile) -> Bool { open(folder: p.folder, dir: p.path.path) }
+
+    @discardableResult
+    static func open(folder: String, dir: String) -> Bool {
+        if let pid = Scanner.runningClaude()[folder]?.first, let app = NSRunningApplication(processIdentifier: pid) {
+            app.unhide()
+            app.activate(options: [.activateAllWindows])
+            return false
+        }
         var args = ["-na", Scanner.claudeApp.path]
-        if p.folder != "Claude" { args += ["--args", "--user-data-dir=\(p.path.path)"] }
+        if folder != "Claude" { args += ["--args", "--user-data-dir=\(dir)"] }
         Scanner.shell("/usr/bin/open", args)
+        return true
     }
 
     static func makeBackup(_ t: Profile, label: String) throws -> URL {

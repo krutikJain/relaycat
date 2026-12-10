@@ -272,7 +272,7 @@ struct ProfileRow: View {
                 if let plan = p.plan { Text(plan).font(.caption).foregroundStyle(.secondary).fixedSize() }
                 if isSuggestion { StatusTag(text: "Most left", color: .accentColor).fixedSize() }
             }
-            Text(p.email ?? "Not signed in").font(.callout).foregroundStyle(.secondary)
+            Text(p.signInLine).font(.callout).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.middle)
             HStack(spacing: DS.s) {
                 chatStatus
@@ -338,7 +338,7 @@ struct ProfileActions: View {
         }
         .disabled(p.targetDir == nil)
         Divider()
-        Button("Open next to the others") { m.open(p) }
+        Button(p.running ? "Bring \(p.displayName) to the front" : "Open next to the others") { m.open(p) }
         Button("Close \(p.displayName)") { m.quit(p) }.disabled(!p.running)
         Divider()
         if let e = p.email {

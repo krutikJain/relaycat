@@ -22,14 +22,7 @@ enum ShortcutMaker {
               let d = try? Data(contentsOf: cfg), let c = try? JSONDecoder().decode(LaunchConfig.self, from: d) else { return false }
         let folder = (c.profileDir as NSString).lastPathComponent
         try? fm.createDirectory(atPath: c.profileDir, withIntermediateDirectories: true)
-        if let pid = Scanner.runningClaude()[folder]?.first, let app = NSRunningApplication(processIdentifier: pid) {
-            app.unhide()
-            app.activate(options: [.activateAllWindows])
-        } else {
-            var args = ["-n", "-a", Scanner.claudeApp.path]
-            if folder != "Claude" { args += ["--args", "--user-data-dir=\(c.profileDir)"] }
-            Scanner.shell("/usr/bin/open", args)
-        }
+        SyncEngine.open(folder: folder, dir: c.profileDir)
         return true
     }
 

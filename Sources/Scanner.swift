@@ -123,7 +123,11 @@ final class Scanner {
             }
             p.live = live[folder]
             p.usage = mergeUsage(live: live[folder], history: p.history)
-            if p.plan == nil, let lp = live[folder]?.plan { p.plan = lp }
+            // A plan Anthropic just reported beats the one Claude cached the last time it was open.
+            let liveFresh = live[folder].map { $0.problem == nil && ($0.fetchedAt ?? .distantPast) > Date().addingTimeInterval(-86400) } ?? false
+            if let lp = live[folder]?.plan, liveFresh || p.plan == nil { p.plan = lp }
+            // On the Free plan, numbers left over from a paid plan say nothing about what's left now.
+            if p.onFreePlan && !liveFresh { p.usage = nil }
             profiles.append(p)
         }
 
@@ -316,6 +320,28 @@ final class Scanner {
             blobCache[key] = (mtime, a, o)
             accounts += a; orgHits += o
         }
+        // Newer Claude versions keep the account record inline in the database itself.
+        let db = path.appendingPathComponent("IndexedDB/https_claude.ai_0.indexeddb.leveldb")
+        let tables = (try? fm.contentsOfDirectory(at: db, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        var live = Set<String>()
+        for url in tables where url.pathExtension == "ldb" || url.pathExtension == "log" {
+            let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            let key = url.path + "|" + orgs.joined(separator: ",")
+            live.insert(key)
+            if let c = blobCache[key], c.0 == mtime { accounts += c.1; orgHits += c.2; continue }
+            var a: [AccountHit] = [], o: [OrgHit] = []
+            if let raw = try? Data(contentsOf: url) {
+                let emailKey = Array("email_address".utf8), tierKey = Array("rate_limit_tier".utf8)
+                for v in LevelDB.values(in: [UInt8](raw), isLog: url.pathExtension == "log") {
+                    if Bytes.find(emailKey, in: v) != nil { a += Scanner.accounts(in: v, mtime: mtime) }
+                    if !orgs.isEmpty, Bytes.find(tierKey, in: v) != nil { o += Scanner.orgPlans(in: v, orgs: orgs, mtime: mtime) }
+                }
+            }
+            blobCache[key] = (mtime, a, o)
+            accounts += a; orgHits += o
+        }
+        // Compacted tables disappear; drop them so the cache doesn't grow for as long as Relaycat runs.
+        for k in blobCache.keys where k.hasPrefix(db.path + "/") && !live.contains(k) { blobCache[k] = nil }
         return (accounts, orgHits)
     }
 
@@ -361,7 +387,9 @@ final class Scanner {
                 else if has("claude_pro") { plan = "Pro" }
                 else if has("raven") { plan = has("enterprise") ? "Enterprise" : "Team" }
                 else if has("api_individual") || has("\"\u{3}api") { plan = "API" }
-                else { plan = "Free" }
+                // Only call it Free when the record says so, so an unfamiliar plan never reads as a lapsed one.
+                else if tier == "default_claude_ai" { plan = "Free" }
+                else { continue }
                 out.append(OrgHit(uuid: org, plan: plan, mtime: mtime))
                 break
             }

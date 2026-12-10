@@ -19,6 +19,7 @@ struct LiveUsage: Codable, Hashable {
     var problem: String?
     var failures = 0
     var waitUntil: Date?
+    var lastTry: Date?
 }
 
 enum UsageService {
@@ -256,10 +257,16 @@ enum UsageService {
             if let wait = u.waitUntil, wait > now, !(force && u.failures < 2) { continue }
             let interval: TimeInterval = p.running ? 120 : 300
             if !force, let f = u.fetchedAt, now.timeIntervalSince(f) < interval { continue }
+            // A login Anthropic refused stays refused until Claude saves a new one, so don't keep asking with it.
+            if !force, u.problem == Problem.http(401, nil).text, let tried = u.lastTry,
+               let saved = (try? p.path.appendingPathComponent("config.json").resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+               saved < tried { continue }
+            u.lastTry = now
             do {
                 let token = try accessToken(profile: p.path, key: key)
                 var fresh = try fetch(token: token)
                 fresh.failures = 0
+                fresh.lastTry = now
                 u = fresh
             } catch let pr as Problem {
                 u.problem = pr.text

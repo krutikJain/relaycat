@@ -84,6 +84,11 @@ struct Profile: Identifiable, Hashable {
     var ownChats: [String: ChatRecord] = [:]
 
     var running: Bool { !pids.isEmpty }
+    var signedIn: Bool { accountUuid != nil || email != nil }
+    var onFreePlan: Bool { plan == "Free" }
+    // Anthropic refused this profile's saved login (not just an expired one), so its numbers can't be checked.
+    var loginRejected: Bool { live?.problem == UsageService.Problem.http(401, nil).text }
+    var signInLine: String { email ?? (signedIn ? "Signed in" : "Not signed in") }
     var notesDir: URL { path.appendingPathComponent("side-session-notes") }
     var isMain: Bool { folder == "Claude" }
 
@@ -124,8 +129,9 @@ struct Snapshot {
         var pool: [Profile] = []
         for p in profiles.sorted(by: { ($0.running ? 0 : 1) < ($1.running ? 0 : 1) }) {
             guard p.roomLeft != nil, p.targetDir != nil else { continue }
-            if p.plan == "API" { continue }
-            let key = p.accountUuid ?? p.folder
+            if p.plan == "API" || p.onFreePlan || p.loginRejected { continue }
+            // Two orgs on one account have separate limits, so they count separately.
+            let key = p.accountUuid.map { $0 + "/" + (p.orgUuid ?? "") } ?? p.folder
             if seen.contains(key) { continue }
             seen.insert(key); pool.append(p)
         }

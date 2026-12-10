@@ -55,7 +55,7 @@ struct InspectorView: View {
                     .help("More actions")
                 }
             }
-            Text(p.email ?? "Not signed in yet. Open it once and sign in.")
+            Text(p.email ?? (p.signedIn ? "Signed in. Open it once so Relaycat can read the email." : "Not signed in yet. Open it once and sign in."))
                 .textSelection(.enabled)
             let shared = snap.sharesAccount(p)
             if !shared.isEmpty {

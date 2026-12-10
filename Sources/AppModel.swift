@@ -336,7 +336,7 @@ final class AppModel: ObservableObject {
 
     func open(_ p: Profile) {
         if demoBlocked() { return }
-        SyncEngine.open(p)
+        guard SyncEngine.open(p) else { return }
         addHistory(HistoryEntry(date: Date(), kind: "open", target: p.displayName, source: "", added: 0, updated: 0, notes: 0, quit: [], backup: nil, ok: true, message: "Opened \(p.displayName) next to the others"))
         show("Opening \(p.displayName)")
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.refresh() }
