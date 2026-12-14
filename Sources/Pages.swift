@@ -379,6 +379,7 @@ struct ActivityPage: View {
         case "rename": return "pencil"
         case "delete": return "trash"
         case "repair": return "wrench.and.screwdriver"
+        case "checkup": return "stethoscope"
         case "create": return "plus"
         case "takeover": return "arrow.triangle.2.circlepath"
         default: return "circle"
@@ -400,6 +401,7 @@ struct ActivityPage: View {
         case "rename": return "Renamed \(e.source) to \(e.target)"
         case "delete": return "Deleted \(e.target)"
         case "repair": return "Fixed chats in \(e.target)"
+        case "checkup": return "Check-up fixed chats in \(e.target)"
         case "create": return "Created \(e.target)"
         case "takeover": return "Stopped using Claude Graft"
         default: return e.target
@@ -419,6 +421,7 @@ struct ActivityPage: View {
         case "restore": return "From \(e.source)."
         case "delete": return e.message.isEmpty ? "" : e.message + "."
         case "repair": return "\(Fmt.plural(e.added, "chat")) used files kept in other profiles. Those files were copied over, so deleting a profile no longer breaks them."
+        case "checkup": return e.message + " A backup was saved first."
         case "create": return "Folder \(e.source). Sign in when it opens."
         case "takeover": return e.message.isEmpty ? "Claude Graft is closed." : e.message + ". Claude Graft is closed."
         default: return ""

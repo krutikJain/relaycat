@@ -82,7 +82,7 @@ enum Demo {
         for p in profiles {
             behind[p.folder] = newest.values.filter { c in !(p.ownChats[c.id].map { $0.lastActivity >= c.lastActivity } ?? false) }.count
         }
-        return Snapshot(profiles: profiles, newest: newest, behindCounts: behind, cliEmail: nil, cliAccount: nil,
+        return Snapshot(profiles: profiles, newest: newest, behindCounts: behind, deleted: [:], cliEmail: nil, cliAccount: nil,
                         limitsCheckedAt: profiles.isEmpty ? nil : now.addingTimeInterval(-90), scannedAt: now,
                         signature: Int(now.timeIntervalSince1970 / 60) + profiles.count)
     }

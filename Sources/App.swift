@@ -103,6 +103,8 @@ struct SettingsView: View {
 
             Section("Switching") {
                 Toggle("Open the profile after switching", isOn: $m.openAfterSwitch)
+                Toggle("Fix chats an older version left behind", isOn: $m.autoRepair)
+                    .help("Every 10 minutes, Relaycat checks closed profiles for chats that can't find their messages or deleted chats that came back, and fixes them after a backup. It never touches an open Claude.")
                 Toggle("Let Mochi wander around now and then", isOn: $mochiWanders)
             }
 

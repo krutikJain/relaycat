@@ -36,11 +36,19 @@ struct ChatRecord: Identifiable, Hashable {
     var lastTurn: Date = .distantPast
     var turns = 0
     var transcript: String?
+    // Pinning, archiving and renaming don't move the conversation, so they need their own tie-break:
+    // when the record file was last written. Copies keep the original's time, so this stays honest.
+    var starred = false
+    var modified: Date = .distantPast
+
+    var looks: String { "\(starred)|\(archived)|\(title)" }
 
     // Copies of one chat in different profiles, ordered by how far the conversation got.
     func isBehind(_ other: ChatRecord) -> Bool {
         if lastTurn != other.lastTurn { return lastTurn < other.lastTurn }
         if turns != other.turns { return turns < other.turns }
+        // Same point in the same conversation, but pinned, archived or renamed differently: the latest change wins.
+        if transcript == other.transcript, looks != other.looks, modified != other.modified { return modified < other.modified }
         return lastActivity < other.lastActivity
     }
 
@@ -83,6 +91,9 @@ struct Profile: Identifiable, Hashable {
     var targetDir: URL?
     var ownChats: [String: ChatRecord] = [:]
     var separate = false
+    var deletedChats: [String: Date] = [:]  // chat id -> when it was deleted here (Claude's deleted_ markers)
+    var scheduledTasks: [ScheduledTaskInfo] = []
+    var tasksReadable = true
     var keptApart: Set<String> = []    // chats made while this profile was separate; never shared
 
     var running: Bool { !pids.isEmpty }
@@ -110,6 +121,7 @@ struct Snapshot {
     var profiles: [Profile]
     var newest: [String: ChatRecord]
     var behindCounts: [String: Int]
+    var deleted: [String: Date] = [:]       // chats deleted in any profile, and when
     var cliEmail: String?
     var cliAccount: String?
     var limitsCheckedAt: Date?

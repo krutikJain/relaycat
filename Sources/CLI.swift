@@ -4,7 +4,7 @@ enum CLI {
     static func handle(_ args: [String]) -> Bool {
         #if !DEBUG
         // Release builds only answer questions. Commands that change, write or delete anything are for development.
-        let changing = ["--ax-report", "--make-app", "--create", "--take-over", "--repair-all", "--repair", "--live-fix", "--rename", "--delete", "--sync"]
+        let changing = ["--ax-report", "--make-app", "--create", "--take-over", "--repair-all", "--repair", "--live-fix", "--rename", "--delete", "--sync", "--restore", "--fix"]
         if args.contains(where: changing.contains) {
             print("That command is only in development builds (./build.sh --debug).")
             return true
@@ -14,7 +14,7 @@ enum CLI {
             try? "trusted=\(QuitHelper.hasAccess) pid=\(getpid()) path=\(Bundle.main.bundlePath)".write(toFile: args[i + 1], atomically: true, encoding: .utf8)
             return true
         }
-        let verbs = ["--make-app", "--usage", "--create", "--take-over", "--status", "--plan", "--sync", "--rename", "--delete", "--impact", "--ax", "--links", "--repair", "--repair-all", "--live-fix"]
+        let verbs = ["--checkup", "--restore", "--make-app", "--usage", "--create", "--take-over", "--status", "--plan", "--sync", "--rename", "--delete", "--impact", "--ax", "--links", "--repair", "--repair-all", "--live-fix"]
         guard args.contains(where: verbs.contains) else { return false }
         func val(_ k: String) -> String? { args.firstIndex(of: k).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
         let base = val("--base").map { URL(fileURLWithPath: $0) }
@@ -104,6 +104,21 @@ enum CLI {
             do { let t = try ProfileAdmin.delete(p, scanner: scanner) { print("..", $0) }; print("trashed:", t.map(\.path)) }
             catch { print("error:", error.localizedDescription) }
         }
+        if args.contains("--checkup") {
+            // Read-only unless --fix is given, which only development builds accept.
+            let fixing = args.contains("--fix") && base != nil
+            let r = Repair.run(scanner: scanner, snap: snap, fix: fixing)
+            for f in r.fixes { print("\(fixing ? "fixed" : "would fix") \(f.kind.rawValue): \(f.title) in \(f.profile)") }
+            for u in r.unfixable { print("messages gone everywhere: \(u.title) in \(u.profile)") }
+            print(fixing || r.isEmpty ? r.summary : "Dry run, nothing changed. Would fix \(Fmt.plural(r.fixes.count, "chat")).")
+        }
+        if base != nil, let path = val("--restore") {
+            let url = URL(fileURLWithPath: path)
+            if let b = snap.profiles.flatMap({ scanner.backups(for: $0) }).first(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) {
+                do { let s = try SyncEngine.restore(scanner: scanner, backup: b, openAfter: false) { print("..", $0) }; print("restored, safety backup \(s.lastPathComponent)") }
+                catch { print("error:", error.localizedDescription) }
+            } else { print("no such backup") }
+        }
         if let target = val("--plan") ?? val("--sync") {
             let mode: SourceMode = val("--from").map { .profile($0) } ?? .newestEverywhere
             do {
@@ -111,15 +126,18 @@ enum CLI {
                     guard base != nil else { print("--sync needs --base <copy of Application Support>"); return true }
                     let r = try SyncEngine.run(scanner: scanner, target: target, mode: mode,
                                                options: SyncOptions(quitOthers: false, openAfter: false)) { s, m in print("..", s, m) }
-                    print("synced: added \(r.plan.added) updated \(r.plan.updated) notes \(r.plan.notes.count) backup \(r.backup?.lastPathComponent ?? "-")")
+                    print("synced: added \(r.plan.added) updated \(r.plan.updated) notes \(r.plan.notes.count) tasks \(r.plan.tasksMoving) deletions \(r.plan.deletions.count) backup \(r.backup?.lastPathComponent ?? "-")")
                     let after = Scanner(base: base).scan()
                     if let t = after.profile(target) { print("after: own \(t.ownChats.count) behind \(after.behind(t))") }
                 } else {
-                    let p = try SyncEngine.plan(snap, target: target, mode: mode)
+                    let p = try SyncEngine.plan(snap, target: target, mode: mode, projectsDir: scanner.projectsDir)
                     print("plan into \(p.targetName): add \(p.added) update \(p.updated) current \(p.alreadyCurrent) notes \(p.notes.count) total after \(p.totalAfter)")
                     print("quit: \(p.toQuit.map(\.displayName))  recently active: \(p.recentlyActive.map(\.title))")
                     for c in p.copies { print("  \(c.kind.rawValue): \(c.title) from \(c.from)") }
                     for t in p.keptDiverged { print("  kept, went further here: \(t)") }
+                    for m in p.taskMoves { print("  task \(m.alreadyThere ? "dedupe" : "move"): \(m.id) from \(m.from)") }
+                    if let x = p.taskProblem { print("  tasks: \(x)") }
+                    for d in p.deletions { print("  deleted elsewhere: \(d.id)") }
                 }
             } catch { print("error:", error.localizedDescription) }
         }

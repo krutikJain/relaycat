@@ -186,6 +186,11 @@ struct InspectorView: View {
                     .help(p.separate ? "Settings, plugins, skills and chats live in \(SeparateSetup.folderName) inside \(p.folder)." : "Uses the same ~/.claude as your other profiles.")
             }
             row("Backups", "\(m.backups[p.folder]?.count ?? 0)")
+            if !p.scheduledTasks.isEmpty {
+                let on = p.scheduledTasks.filter(\.enabled).count
+                row("Scheduled tasks", on == p.scheduledTasks.count ? "\(on)" : "\(on) on, \(p.scheduledTasks.count - on) off")
+                    .help(p.scheduledTasks.map(\.name).joined(separator: "\n"))
+            }
             if let a = p.accountUuid { row("Account ID", String(a.prefix(8)) + "…").help(a) }
         }
         .font(.callout)

@@ -340,6 +340,13 @@ enum DebugSnapshot {
                 save(MenuBarPanel(), "menu", 330)
                 if let target = snap.profiles.first(where: { !$0.running })?.folder {
                     m.toggleQuickSwitch(target); save(MenuBarPanel(), "menu-confirm", 330)
+                    // The same card with scheduled tasks moving and a chat deleted elsewhere.
+                    let keepPlan = m.quickPlan
+                    m.quickPlan?.taskMoves = [TaskMove(id: "daily-standup", name: "Daily standup notes", from: "Claude-2", alreadyThere: false),
+                                              TaskMove(id: "invoice-check", name: "Invoice check", from: "Claude-2", alreadyThere: false)]
+                    if let c = snap.newest.values.first { m.quickPlan?.deletions = [(c.id, c.title, URL(fileURLWithPath: "/dev/null"))] }
+                    save(MenuBarPanel(), "menu-confirm-tasks", 330)
+                    m.quickPlan = keepPlan
                     m.quickSwitch?.phase = .running; m.quickSwitch?.step = .copy; m.quickSwitch?.text = "Copying 4 chats…"
                     save(MenuBarPanel(), "menu-running", 330)
                     m.quickSwitch?.phase = .done; m.quickSwitch?.step = nil; m.quickSwitch?.text = "Switched. Personal is open. Brought 4 chats along."

@@ -61,7 +61,7 @@ struct SwitchSheet: View {
 
     func rebuild() {
         guard let snap = m.snap else { return }
-        do { plan = try SyncEngine.plan(snap, target: request.target, mode: mode); planError = nil }
+        do { plan = try SyncEngine.plan(snap, target: request.target, mode: mode, projectsDir: m.scanner.projectsDir); planError = nil }
         catch { plan = nil; planError = error.localizedDescription }
     }
 
@@ -247,6 +247,9 @@ struct SwitchSheet: View {
         var s = "\(name) will have \(Fmt.plural(p.totalAfter, "chat"))"
         if !p.notes.isEmpty { s += ", plus \(Fmt.plural(p.notes.count, "note")) that go with them" }
         s += "."
+        if p.tasksMoving > 0 { s += " " + ScheduleText.sentence(p, to: name, verb: "Also moves") }
+        if let problem = p.taskProblem { s += " \(problem)" }
+        if !p.deletions.isEmpty { s += " \(Fmt.plural(p.deletions.count, "chat")) you deleted in another profile \(p.deletions.count == 1 ? "is" : "are") removed here too." }
         if p.relinks > 0 {
             s += " \(Fmt.plural(p.relinks, "chat")) here still \(p.relinks == 1 ? "uses" : "use") files kept in another profile. Those files get copied in, so \(p.relinks == 1 ? "it keeps" : "they keep") working if that profile is deleted."
         }

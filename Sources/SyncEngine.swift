@@ -33,6 +33,12 @@ struct SyncPlan {
     var relinks = 0
     // The target keeps Claude Code apart, so no chats move in or out.
     var separate = false
+    // Chats deleted in another profile: their deleted_ marker is carried here so they disappear here too.
+    var deletions: [(id: String, title: String, marker: URL)] = []
+    // Scheduled tasks that move to the target, and why some can't.
+    var taskMoves: [TaskMove] = []
+    var taskProblem: String?
+    var tasksMoving: Int { Set(taskMoves.filter { !$0.alreadyThere }.map(\.id)).count }
 
     var added: Int { copies.filter { $0.kind == .added }.count }
     var updated: Int { copies.filter { $0.kind == .updated }.count }
@@ -71,7 +77,9 @@ enum SyncError: LocalizedError {
 enum SyncEngine {
     static let fm = FileManager.default
 
-    static func plan(_ snap: Snapshot, target: String, mode: SourceMode) throws -> SyncPlan {
+    static func plan(_ snap: Snapshot, target: String, mode: SourceMode, projectsDir: URL? = nil) throws -> SyncPlan {
+        // Chats whose messages are gone everywhere aren't copied to more profiles: they'd only open to an error.
+        let lost = projectsDir.map { Repair.lostChats(snap, projectsDir: $0) } ?? []
         guard let t = snap.profile(target) else { throw SyncError.noTarget(target) }
         guard let tDir = t.targetDir else { throw SyncError.noTarget(t.displayName) }
         var plan = SyncPlan(target: target, targetName: t.displayName, targetDir: tDir, mode: mode)
@@ -88,7 +96,8 @@ enum SyncEngine {
         for p in sources {
             var pool = p.chats
             if case .profile = mode, p.folder == target { pool = Array(t.ownChats.values) }
-            for c in pool where !p.keptApart.contains(c.id) && (best[c.id].map({ $0.isBehind(c) }) ?? true) { best[c.id] = c }
+            for c in pool where !p.keptApart.contains(c.id) && !lost.contains(c.id) && !(snap.deleted[c.id].map { $0 >= c.lastTurn } ?? false)
+                && (best[c.id].map({ $0.isBehind(c) }) ?? true) { best[c.id] = c }
         }
         plan.newest = best.values.max { $0.lastActivity < $1.lastActivity }
 
@@ -110,6 +119,28 @@ enum SyncEngine {
             }
         }
         plan.copies.sort { $0.lastActivity > $1.lastActivity }
+
+        if !t.separate {
+            // A chat deleted elsewhere after its last turn: carry the marker, unless this profile already has one.
+            for (id, mine) in t.ownChats where t.deletedChats[id] == nil {
+                guard let at = snap.deleted[id], at >= mine.lastTurn,
+                      let from = snap.profiles.first(where: { !$0.separate && $0.deletedChats[id] == at }),
+                      let dir = from.targetDir else { continue }
+                plan.deletions.append((id, mine.title, dir.appendingPathComponent("deleted_" + id.dropFirst(6))))
+            }
+            // Scheduled tasks follow you: every task in the profiles you leave moves here.
+            if !t.tasksReadable {
+                plan.taskProblem = "\(t.displayName)'s scheduled tasks are in a format Relaycat doesn't know, so none move."
+            } else {
+                let mine = Set(t.scheduledTasks.map(\.id))
+                for p in sources where p.folder != target && !p.separate && p.targetDir != nil {
+                    if !p.tasksReadable { plan.taskProblem = "\(p.displayName)'s scheduled tasks are in a format Relaycat doesn't know, so they stay there."; continue }
+                    for task in p.scheduledTasks {
+                        plan.taskMoves.append(TaskMove(id: task.id, name: task.name, from: p.folder, alreadyThere: mine.contains(task.id)))
+                    }
+                }
+            }
+        }
 
         for p in sources where p.folder != target {
             for sid in best.keys {
@@ -161,7 +192,7 @@ enum SyncEngine {
             }
         }
 
-        let plan = try plan(snap, target: target, mode: mode)
+        let plan = try plan(snap, target: target, mode: mode, projectsDir: scanner.projectsDir)
         if options.dryRun { return SyncResult(plan: plan, backup: nil, quit: report, opened: false, openedRunning: false) }
         guard let t = snap.profile(target) else { throw SyncError.noTarget(target) }
 
@@ -185,6 +216,20 @@ enum SyncEngine {
         }
         if !plan.separate, let fresh = scanner.scan().profile(target) {
             _ = try Relocator.repair(fresh, base: scanner.base, projectsDir: scanner.projectsDir)
+        }
+        // A copy keeps the original's time, so a pin or rename made later anywhere still counts as newer.
+        for c in plan.copies {
+            if let m = try? c.src.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate {
+                try? fm.setAttributes([.modificationDate: m], ofItemAtPath: c.dest.path)
+            }
+        }
+        for d in plan.deletions {
+            let dest = plan.targetDir.appendingPathComponent(d.marker.lastPathComponent)
+            if !fm.fileExists(atPath: dest.path) { try? fm.copyItem(at: d.marker, to: dest) }
+        }
+        if !plan.taskMoves.isEmpty {
+            progress(.copy, "Moving \(Fmt.plural(plan.tasksMoving, "scheduled task"))")
+            try ScheduledTasks.move(plan, snap: scanner.scan(), backup: backup)
         }
 
         var opened = false, nowRunning = false
@@ -213,11 +258,29 @@ enum SyncEngine {
         let safety = try makeBackup(t, label: "Before restoring the backup from \(backup.date.formatted(date: .abbreviated, time: .shortened))")
         step("Putting back \(backup.chatCount) chats")
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        for f in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where f.hasPrefix("local_") && f.hasSuffix(".json") {
+        func ours(_ f: String) -> Bool { (f.hasPrefix("local_") && f.hasSuffix(".json")) || f.hasPrefix("deleted_") }
+        // Deleted markers are only reset from backups that saved them. Older backups didn't, so markers stay as they are.
+        let manifest = (try? JSONSerialization.jsonObject(with: Data(contentsOf: backup.url.appendingPathComponent("relaycat.json")))) as? [String: Any]
+        let hasMarkers = (manifest?["savesDeletedMarkers"] as? Bool) == true
+        for f in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where ours(f) && (hasMarkers || !f.hasPrefix("deleted_")) {
             try fm.removeItem(at: dir.appendingPathComponent(f))
         }
-        for f in (try? fm.contentsOfDirectory(atPath: backup.sessionsDir.path)) ?? [] where f.hasPrefix("local_") && f.hasSuffix(".json") {
+        for f in (try? fm.contentsOfDirectory(atPath: backup.sessionsDir.path)) ?? [] where ours(f) {
             try fm.copyItem(at: backup.sessionsDir.appendingPathComponent(f), to: dir.appendingPathComponent(f))
+        }
+        // Scheduled tasks go back where they were, in every profile the switch touched that's closed now.
+        let saved = ScheduledTasks.saved(in: backup.url, base: scanner.base)
+        if !saved.isEmpty {
+            let running = Scanner.runningClaude()
+            let closed = saved.filter { running[$0.folder] == nil || $0.folder == t.folder }
+            ScheduledTasks.save(closed.map { ($0.folder, $0.to) }, into: safety)
+            for s in closed {
+                step("Putting back \(snap.profile(s.folder)?.displayName ?? s.folder)'s scheduled tasks")
+                try fm.createDirectory(at: s.to.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try replace(s.to, with: s.from)
+            }
+            let skipped = saved.filter { running[$0.folder] != nil && $0.folder != t.folder }
+            if !skipped.isEmpty { step("Left the scheduled tasks of open profiles as they are: \(Fmt.list(skipped.map { snap.profile($0.folder)?.displayName ?? $0.folder }))") }
         }
         if let notes = backup.notesDir, let en = fm.enumerator(at: notes, includingPropertiesForKeys: [.isRegularFileKey]) {
             for case let src as URL in en where (try? src.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
@@ -259,15 +322,16 @@ enum SyncEngine {
         let sessions = url.appendingPathComponent("sessions")
         try fm.createDirectory(at: sessions, withIntermediateDirectories: true)
         if let dir = t.targetDir {
-            for f in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where f.hasPrefix("local_") && f.hasSuffix(".json") {
+            for f in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where (f.hasPrefix("local_") && f.hasSuffix(".json")) || f.hasPrefix("deleted_") {
                 try fm.copyItem(at: dir.appendingPathComponent(f), to: sessions.appendingPathComponent(f))
             }
+            ScheduledTasks.save([(t.folder, dir.appendingPathComponent(ScheduledTasks.fileName))], into: url)
         }
         if fm.fileExists(atPath: t.notesDir.path) {
             try fm.copyItem(at: t.notesDir, to: url.appendingPathComponent("notes"))
         }
         let manifest: [String: Any] = ["label": label, "createdAt": ISO8601DateFormatter().string(from: Date()),
-                                       "profile": t.folder, "targetDir": t.targetDir?.path ?? ""]
+                                       "profile": t.folder, "targetDir": t.targetDir?.path ?? "", "savesDeletedMarkers": true]
         if let d = try? JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted]) {
             try? d.write(to: url.appendingPathComponent("relaycat.json"))
         }

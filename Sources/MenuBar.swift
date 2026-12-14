@@ -129,7 +129,9 @@ struct MenuBarPanel: View {
         switch s {
         case .close: return from.map { "Close \($0)" } ?? "Close Claude"
         case .backup: return "Back up \(to)'s chats"
-        case .copy: return m.quickPlan?.separate == true ? "Keep \(to)'s own chats" : "Bring chats along"
+        case .copy:
+            if m.quickPlan?.separate == true { return "Keep \(to)'s own chats" }
+            return (m.quickPlan?.tasksMoving ?? 0) > 0 ? "Bring chats and scheduled tasks along" : "Bring chats along"
         case .open: return "Open \(to)"
         }
     }
@@ -268,6 +270,13 @@ struct QuickSwitchCard: View {
                 VStack(alignment: .leading, spacing: 4) {
                     line("power", plan.toQuit.isEmpty ? "No Claude is open right now." : "Closes \(Fmt.list(plan.toQuit.map(\.displayName))).")
                     line("arrow.down.doc", plan.separate ? "\(p.displayName) keeps its own Claude Code setup and chats." : plan.copies.isEmpty ? "Chats are already up to date." : "Brings \(Fmt.plural(plan.copies.count, "newer chat")) along, after a backup.")
+                    if plan.tasksMoving > 0 {
+                        line("clock.arrow.circlepath", ScheduleText.sentence(plan, to: p.displayName))
+                    }
+                    if let problem = plan.taskProblem { line("clock.badge.exclamationmark", problem, tint: .orange) }
+                    if !plan.deletions.isEmpty {
+                        line("trash", "Removes \(Fmt.plural(plan.deletions.count, "chat")) you deleted in another profile.")
+                    }
                     if let warning = limitWarning {
                         line("gauge.with.dots.needle.0percent", warning, tint: .orange)
                     }

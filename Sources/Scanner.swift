@@ -118,6 +118,11 @@ final class Scanner {
             p.chats = readChats(path, folder: folder)
             p.targetDir = targetDir(for: p)
             if let t = p.targetDir {
+                p.deletedChats = Scanner.deletedChats(in: t)
+                let s = ScheduledTasks.summaries(t.appendingPathComponent(ScheduledTasks.fileName))
+                p.scheduledTasks = s.tasks; p.tasksReadable = s.readable
+            }
+            if let t = p.targetDir {
                 let tp = t.standardizedFileURL.path
                 for c in p.chats where c.path.deletingLastPathComponent().standardizedFileURL.path == tp {
                     p.ownChats[c.id] = c
@@ -137,9 +142,13 @@ final class Scanner {
             guard let p = profiles.first(where: { $0.folder == c.profileFolder }) else { return 0 }
             return (p.ownChats[c.id]?.path == c.path ? 2 : 0) + (p.running ? 1 : 0)
         }
+        // A chat deleted in one profile after its last turn counts as deleted everywhere.
+        var deleted: [String: Date] = [:]
+        for p in profiles where !p.separate { for (id, at) in p.deletedChats { deleted[id] = max(deleted[id] ?? .distantPast, at) } }
+        func gone(_ c: ChatRecord) -> Bool { deleted[c.id].map { $0 >= c.lastTurn } ?? false }
         var newest: [String: ChatRecord] = [:]
         for p in profiles where !p.separate {
-            for c in p.chats where !p.keptApart.contains(c.id) {
+            for c in p.chats where !p.keptApart.contains(c.id) && !gone(c) {
                 guard let cur = newest[c.id] else { newest[c.id] = c; continue }
                 if cur.isBehind(c) || (!c.isBehind(cur) && rank(c) > rank(cur)) {
                     newest[c.id] = c
@@ -161,13 +170,13 @@ final class Scanner {
         for p in profiles {
             h.combine(p.folder); h.combine(p.displayName); h.combine(p.email); h.combine(p.plan); h.combine(p.separate)
             h.combine(p.pids); h.combine(p.usage); h.combine(p.ownChats.count); h.combine(behind[p.folder])
-            h.combine(p.history.count); h.combine(p.shortcutApp)
+            h.combine(p.history.count); h.combine(p.shortcutApp); h.combine(p.scheduledTasks); h.combine(p.deletedChats.count)
         }
-        for c in newest.values { h.combine(c.id); h.combine(c.lastActivity); h.combine(c.lastTurn); h.combine(c.turns); h.combine(c.title); h.combine(c.profileFolder) }
+        for c in newest.values { h.combine(c.id); h.combine(c.lastActivity); h.combine(c.lastTurn); h.combine(c.turns); h.combine(c.looks); h.combine(c.profileFolder) }
         h.combine(live.values.compactMap(\.fetchedAt).max())
         h.combine(Int(Date().timeIntervalSince1970 / 60))
 
-        return Snapshot(profiles: profiles, newest: newest, behindCounts: behind,
+        return Snapshot(profiles: profiles, newest: newest, behindCounts: behind, deleted: deleted,
                         cliEmail: oauth?["emailAddress"] as? String,
                         cliAccount: oauth?["accountUuid"] as? String,
                         limitsCheckedAt: live.values.compactMap(\.fetchedAt).max(), scannedAt: Date(), signature: h.finalize())
@@ -205,7 +214,9 @@ final class Scanner {
                              path: url, profileFolder: folder,
                              lastTurn: Date(timeIntervalSince1970: (turnMs ?? ms) / 1000),
                              turns: (d["completedTurns"] as? NSNumber)?.intValue ?? 0,
-                             transcript: d["cliSessionId"] as? String)
+                             transcript: d["cliSessionId"] as? String,
+                             starred: (d["isStarred"] as? Bool) ?? false,
+                             modified: mtime)
         }
         chatCache[url.path] = (mtime, rec)
         return rec
@@ -222,6 +233,18 @@ final class Scanner {
     // IDs read from Claude's files become folder and file names, so they may only hold letters, digits, - and _.
     static func safeName(_ s: String) -> Bool {
         !s.isEmpty && s.count <= 128 && s.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "-" || $0 == "_" }
+    }
+
+    // Claude marks a deleted chat with a deleted_<id> file next to it, holding the time in milliseconds.
+    static func deletedChats(in dir: URL) -> [String: Date] {
+        var out: [String: Date] = [:]
+        for f in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where f.hasPrefix("deleted_") {
+            let id = "local_" + f.dropFirst(8)
+            guard safeName(id), let s = try? String(contentsOf: dir.appendingPathComponent(f), encoding: .utf8),
+                  let ms = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) else { continue }
+            out[id] = Date(timeIntervalSince1970: ms / 1000)
+        }
+        return out
     }
 
     func targetDir(for p: Profile) -> URL? {

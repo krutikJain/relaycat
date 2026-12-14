@@ -69,6 +69,9 @@ final class AppModel: ObservableObject {
     @Published var updateMixup: UpdateMixup?
     @Published var dismissedNotices: Set<String> = []
     @AppStorage("notifyNudges") var notifyEnabled = true
+    @AppStorage("autoRepair") var autoRepair = true
+    var lastCheckup: Date = .distantPast
+    var checkingUp = false
     var notified: Set<String> = []
     var seenVersion: String?
     var seenRunning: Set<String> = []
@@ -181,6 +184,25 @@ final class AppModel: ObservableObject {
 
     var isDemo: Bool { Demo.mode != nil }
 
+    // The background check-up: a few seconds after launch, then every 10 minutes, never during a switch.
+    func checkupIfDue(_ s: Snapshot) {
+        guard autoRepair, !isDemo, !working, !checkingUp, Date().timeIntervalSince(lastCheckup) > 600 else { return }
+        checkingUp = true
+        lastCheckup = Date()
+        let scanner = self.scanner
+        Task.detached(priority: .background) {
+            let r = Repair.run(scanner: scanner, snap: s, fix: true)
+            await MainActor.run {
+                self.checkingUp = false
+                guard !r.isEmpty else { return }
+                let names = Set(r.fixes.map(\.profile)).compactMap { s.profile($0)?.displayName }.sorted()
+                self.addHistory(HistoryEntry(date: Date(), kind: "checkup", target: Fmt.list(names), source: "", added: r.fixes.count,
+                                             updated: 0, notes: 0, quit: [], backup: nil, ok: true, message: r.summary))
+                self.refresh()
+            }
+        }
+    }
+
     // The profile the menu bar describes: the Claude you used last, or the only one open.
     var openProfile: Profile? {
         guard let open = snap?.runningProfiles, !open.isEmpty else { return nil }
@@ -214,6 +236,7 @@ final class AppModel: ObservableObject {
                 if self.snap?.signature != s.signature { withAnimation(.smooth) { self.snap = s } }
                 self.watchForUpdate(s)
                 self.postNoticeIfNew()
+                self.checkupIfDue(s)
                 if self.backups.mapValues({ $0.map(\.id) }) != found.mapValues({ $0.map(\.id) }) { self.backups = found }
                 if self.selected == nil || s.profile(self.selected!) == nil {
                     self.selected = s.runningProfiles.first?.folder ?? s.profiles.first?.folder
@@ -253,7 +276,10 @@ final class AppModel: ObservableObject {
                     self.addHistory(HistoryEntry(date: Date(), kind: "switch", target: r.plan.targetName, source: sourceName,
                                                  added: r.plan.added, updated: r.plan.updated, notes: r.plan.notes.count,
                                                  quit: r.quit.closed, backup: r.backup?.path, ok: true,
-                                                 message: r.quit.forced.isEmpty ? "" : "Closed \(Fmt.list(r.quit.forced)) by force"))
+                                                 message: [r.quit.forced.isEmpty ? nil : "Closed \(Fmt.list(r.quit.forced)) by force",
+                                                           r.plan.tasksMoving > 0 ? "Moved \(Fmt.plural(r.plan.tasksMoving, "scheduled task"))" : nil,
+                                                           r.plan.deletions.isEmpty ? nil : "Removed \(Fmt.plural(r.plan.deletions.count, "deleted chat"))"]
+                                                    .compactMap { $0 }.joined(separator: ". ")))
                     self.refresh()
                     onFinish(.success(r))
                 }
@@ -292,7 +318,7 @@ final class AppModel: ObservableObject {
         quickSwitchClear?.cancel()
         quickPlan = nil; quickPlanError = nil
         if let snap {
-            do { quickPlan = try SyncEngine.plan(snap, target: folder, mode: .newestEverywhere) }
+            do { quickPlan = try SyncEngine.plan(snap, target: folder, mode: .newestEverywhere, projectsDir: scanner.projectsDir) }
             catch { quickPlanError = error.localizedDescription }
         }
         quickSwitch = QuickSwitch(target: folder, from: openProfile?.folder)
@@ -338,7 +364,10 @@ final class AppModel: ObservableObject {
                       onFinish: { result in
                           switch result {
                           case .success(let r):
-                              let chats = r.plan.separate ? "Its chats stay its own." : r.plan.copies.isEmpty ? "Chats were already up to date." : "Brought \(Fmt.plural(r.plan.copies.count, "chat")) along."
+                              let tasks = r.plan.tasksMoving > 0 ? " and \(Fmt.plural(r.plan.tasksMoving, "scheduled task"))" : ""
+                              let chats = r.plan.separate ? "Its chats stay its own." : r.plan.copies.isEmpty
+                                  ? (tasks.isEmpty ? "Chats were already up to date." : "Brought \(Fmt.plural(r.plan.tasksMoving, "scheduled task")) along.")
+                                  : "Brought \(Fmt.plural(r.plan.copies.count, "chat"))\(tasks) along."
                               finish(.ok("Switched. \(r.opened ? "\(r.plan.targetName) is open. " : "")\(chats)"))
                           case .failure(let e):
                               finish(.failed(e.localizedDescription))
